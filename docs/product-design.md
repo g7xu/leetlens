@@ -1,6 +1,6 @@
 # LeetLens product design
 
-> **Status: design, not built.** This describes the planned rebuild ([issue #48](https://github.com/g7xu/leetlens/issues/48)). For how the current version works, see [ARCHITECTURE.md](../ARCHITECTURE.md). The technical design is a separate document, still to be written.
+> **Status: design, not built.** This describes the planned rebuild ([issue #48](https://github.com/g7xu/leetlens/issues/48)). For how the current version works, see [ARCHITECTURE.md](../ARCHITECTURE.md). For how the rebuild works underneath, see [system-design.md](system-design.md).
 
 LeetLens is a practice loop for LeetCode. You solve a problem for at most 30 minutes, see where the time went, talk it through with your own coding agent, and redo it until you can solve it.
 
@@ -24,7 +24,54 @@ Out of scope: a desktop app, accounts, a server, and uploading. If you want your
 | Your folder | Holds every record as plain files |
 | Claude Code | Reads the records for one problem, debriefs with you, and saves the conclusion back. Needed only for debriefs |
 
-While you solve, data goes from the LeetCode page to the extension, to the helper, to your folder. When you review, it comes back the same way. The pages ship inside the extension, so they work offline and nobody else can open them.
+The extension and Claude Code never talk to each other. They share your folder. The numbers show the order things happen:
+
+```mermaid
+flowchart LR
+    You([You])
+    Ext["Extension<br/>records and shows"]
+    Folder[("Your folder<br/>keeps everything")]
+    Claude["Claude Code<br/>explains mistakes"]
+
+    You -- "1. Solve" --> Ext
+    Ext -- "2. Save" --> Folder
+    You -- "3. Ask what went wrong" --> Claude
+    Folder -- "4. Read" --> Claude
+    Claude -- "5. Answer" --> Folder
+    Folder -- "6. Load" --> Ext
+    Ext -- "7. See the replay" --> You
+```
+
+The helper does the file work in steps 2 and 6. The pages ship inside the extension, so they work offline and nobody else can open them.
+
+### One problem, start to finish
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant LC as LeetCode
+    participant Ext as Extension
+    participant Folder as Your folder
+    participant CC as Claude Code
+
+    You->>LC: Open a problem
+    LC->>Ext: Start the clock
+    loop Until accepted, 30 minutes or Give up
+        You->>LC: Run or submit
+        LC->>Ext: Code and result
+        Ext->>Folder: Save snapshot
+        LC->>Ext: Code, every 2 minutes if it changed
+        Ext->>Folder: Save snapshot
+    end
+    Ext->>You: How did it go?
+    You->>Ext: Mark and note
+    Ext->>Folder: Save mark and note
+    You->>CC: /debrief 670
+    Folder->>CC: Read attempts
+    CC->>Folder: Save debrief
+    Folder->>Ext: Load records
+    Ext->>You: Show replay
+```
 
 LeetLens itself uploads nothing. LeetCode receives the code you run there, as it always does, and Claude Code sends what it reads to Claude.
 
@@ -47,6 +94,7 @@ A bar along the bottom of the LeetCode page shows the time left and marks each r
 
 | When | What is saved |
 |---|---|
+| The first time you open a problem | Its title, difficulty, topics and statement |
 | Each Run and Submit | Time, full code and result. For a wrong answer, also the failing input, your output and the expected output |
 | Every 2 minutes, if the code changed since the last save | Time and full code |
 | When the attempt ends, if the code changed since the last save | Time and full code |
@@ -103,11 +151,11 @@ The replay has a command to copy into a terminal. Claude Code then:
 1. Reads every attempt at the problem, your notes and earlier debriefs.
 2. Finds one main cause and ties it to a minute and a change in the code.
 3. Runs the code to check the claim before making it.
-4. Saves the diagnosis, then keeps talking. If the conclusion changes, it saves again.
+4. Saves the diagnosis with one label for the kind of mistake, then keeps talking. If the conclusion changes, it saves again.
 
 If nothing was run, it starts from the saved code and your note, and asks you a question before it explains anything.
 
-A debrief ends with one sentence to remember.
+A debrief ends with one sentence to remember. The labels come from a fixed list, so you can also ask what you keep getting wrong across problems.
 
 ## How we will know it works
 
@@ -121,12 +169,3 @@ A debrief ends with one sentence to remember.
 | Which list do new problems come from? | LeetCode's Top Interview 150. All of its problems are free |
 | Is old code hidden while a redo is due? | Yes, with a **Show it anyway** button. Seeing the answer first spoils the test |
 | Are records from the current version imported? | Yes. Problems that ended unsolved become the first redos |
-
-## For the technical design
-
-- File layout and format, and who may write each file.
-- How the helper is built, installed and updated, and what it is allowed to touch.
-- What happens to a record when the helper is missing, a write fails or a file is damaged.
-- Whether a signed-in LeetCode page gives us the failing input and outputs, and lets the editor be reset for a redo. Neither has been tested signed in.
-- Which parts of the current extension stay, and how existing users are treated.
-- The order to build it in, riskiest part first.
